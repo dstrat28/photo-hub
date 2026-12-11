@@ -29,7 +29,8 @@ dependencies = [
     "dnspython>=2.7,<3",
     "Pillow>=10.0.0",
     "pillow-heif>=0.16.0",
-    "samsungtvws==3.0.4",
+    "samsungtvws==3.0.4; python_version < '3.10'",
+    "samsungframetv==4.4.0; python_version >= '3.10'",
 ]
 
 [project.optional-dependencies]

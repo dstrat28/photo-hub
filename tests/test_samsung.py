@@ -1,6 +1,9 @@
 from pathlib import Path
+import sys
 
-from photo_hub.samsung import SamsungConfig, SamsungFrame
+import pytest
+
+from photo_hub.samsung import SamsungConfig, SamsungError, SamsungFrame
 
 
 class FakeArt:
@@ -34,7 +37,7 @@ def test_tv_upload_uses_samsung_matte(monkeypatch, tmp_path):
     image_path = tmp_path / "photo.jpg"
     image_path.write_bytes(b"jpeg")
 
-    content_id = frame._upload_select_replace_inline(image_path, previous_content_id=None)
+    content_id = frame._execute("upload", str(image_path))
 
     assert content_id == "MY_F0006"
     assert fake_art.upload_kwargs == {
@@ -43,3 +46,31 @@ def test_tv_upload_uses_samsung_matte(monkeypatch, tmp_path):
         "portrait_matte": "shadowbox_polar",
     }
     assert fake_art.closed is True
+
+def test_real_client_creates_expected_art_connection():
+    art = SamsungFrame(SamsungConfig(host="192.0.2.5"))._art()
+    try:
+        assert art.port == 8001
+        expected = "samsungframetv." if sys.version_info >= (3, 10) else "samsungtvws."
+        assert type(art).__module__.startswith(expected)
+    finally:
+        art.close()
+
+
+def test_cleanup_never_deletes_displayed_art(monkeypatch):
+    art = FakeArt()
+    art.selected_content_id = "MY_F0006"
+    frame = SamsungFrame(SamsungConfig(host="192.0.2.5"))
+    monkeypatch.setattr(frame, "_art", lambda: art)
+    with pytest.raises(SamsungError, match="still on screen"):
+        frame._execute("delete", "MY_F0006")
+
+
+def test_cleanup_recovers_if_delete_reply_lost(monkeypatch):
+    art = FakeArt()
+    art.selected_content_id = "MY_F0006"
+    art.delete = lambda content_id: False
+    art.available = lambda: [{"content_id": "MY_F0006"}]
+    frame = SamsungFrame(SamsungConfig(host="192.0.2.5"))
+    monkeypatch.setattr(frame, "_art", lambda: art)
+    frame._execute("delete", "MY_F0005")

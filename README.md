@@ -36,7 +36,10 @@ the first non-empty body line with one destination command:
 - `both`: submit to Aura now and queue/display on Samsung The Frame
 
 If the TV is unavailable, the newest TV-directed image remains pending. Photo
-Hub does not turn on Art Mode.
+Hub does not turn on Art Mode. Once the TV acknowledges an upload, Photo Hub
+keeps the content ID so it can retry selecting that image without uploading it
+again. Once the image is confirmed on screen, cleanup of older Photo Hub art
+is retried separately.
 
 ## Requirements
 
@@ -48,8 +51,10 @@ Hub does not turn on Art Mode.
   Raspberry Pi running systemd
 
 Samsung support depends on the TV firmware and the Art API exposed on the local
-network. The current implementation uses the `samsungtvws` Art client on port
-`8001` and has been validated with the LS03B model family. Test your own device
+network. Photo Hub uses the `samsungframetv` Art client on port `8001` on
+Python 3.10+, and retains `samsungtvws` on Python 3.9. The local Art channel
+has been validated with the LS03B family; verify your firmware before switching
+clients. Test your own device
 with the read-only probe commands before enabling TV delivery.
 
 ## Installation

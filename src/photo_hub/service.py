@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 import time
 from typing import Optional
@@ -13,6 +14,9 @@ from .intake import IntakeError, is_image_part, normalize_sender, parse_submissi
 from .mailbox import GmailMailbox, MailItem
 from .samsung import SamsungConfig, SamsungError, SamsungFrame
 from .store import PendingTVJob, Store
+
+
+logger = logging.getLogger(__name__)
 
 
 class PhotoHubService:
@@ -47,6 +51,7 @@ class PhotoHubService:
                 # Never advance the UID cursor beyond a message awaiting authentication.
                 break
         self.process_pending_tv()
+        self.process_tv_cleanup()
 
     def process_mail(self, item: MailItem) -> None:
         try:
@@ -106,11 +111,29 @@ class PhotoHubService:
         if pending is None:
             return
         try:
-            previous = self.store.get_current_tv_content_id()
-            content_id = self.tv.upload_select_replace(pending.image_path, previous)
-            self.store.set_current_tv_content_id(content_id)
-            self.store.clear_pending_tv()
+            content_id = pending.uploaded_content_id
+            if content_id is None:
+                content_id = self.tv.upload(pending.image_path)
+                self.store.record_pending_upload(pending.message_uid, content_id)
+            self.tv.select(content_id)
+            self.store.complete_pending_tv(pending.message_uid, content_id)
             if pending.image_path.exists():
                 pending.image_path.unlink()
-        except SamsungError:
+        except SamsungError as exc:
+            logger.warning(
+                "TV delivery for message UID %s remains queued: %s", pending.message_uid, exc
+            )
+
+    def process_tv_cleanup(self) -> None:
+        if not self.config.tv.enabled:
             return
+        content_id = self.store.next_tv_cleanup()
+        if content_id is None:
+            return
+        try:
+            self.tv.delete(content_id)
+        except SamsungError as exc:
+            self.store.finish_tv_cleanup(content_id, deleted=False)
+            logger.warning("Old TV art cleanup remains queued: %s", exc)
+        else:
+            self.store.finish_tv_cleanup(content_id, deleted=True)

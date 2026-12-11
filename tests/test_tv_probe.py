@@ -107,13 +107,14 @@ def test_connect_art_uses_the_direct_local_art_channel(monkeypatch):
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
-    package = ModuleType("samsungtvws")
+    package_name = "samsungframetv" if sys.version_info >= (3, 10) else "samsungtvws"
+    package = ModuleType(package_name)
     package.__path__ = []
-    art_module = ModuleType("samsungtvws.art")
+    art_module = ModuleType(package_name + ".art")
     art_module.SamsungTVArt = FakeArt
     package.art = art_module
-    monkeypatch.setitem(sys.modules, "samsungtvws", package)
-    monkeypatch.setitem(sys.modules, "samsungtvws.art", art_module)
+    monkeypatch.setitem(sys.modules, package_name, package)
+    monkeypatch.setitem(sys.modules, package_name + ".art", art_module)
     args = build_parser().parse_args(["--host", "192.168.1.50", "status"])
 
     assert isinstance(connect_art(args), FakeArt)

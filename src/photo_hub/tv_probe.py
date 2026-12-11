@@ -172,16 +172,12 @@ def render_probe_image(path: Path, sequence: int) -> None:
 
 
 def connect_art(args: argparse.Namespace) -> Any:
+    from .samsung import SamsungError, connect_art as open_art
+
     try:
-        from samsungtvws.art import SamsungTVArt
-    except ImportError as exc:
-        raise ProbeError("samsungtvws is not installed.") from exc
-    return SamsungTVArt(
-        host=args.host,
-        port=ART_PORT,
-        timeout=args.timeout,
-        name="Frame TV",
-    )
+        return open_art(args.host, port=ART_PORT, timeout=args.timeout, name="Frame TV")
+    except SamsungError as exc:
+        raise ProbeError(str(exc)) from exc
 
 
 def close_tv(tv: Any) -> None:

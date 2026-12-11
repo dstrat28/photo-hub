@@ -1,11 +1,13 @@
 from email.message import EmailMessage
-import json
 import ssl
 from urllib.error import URLError
 
+import dns.edns
+import dns.message
+import dns.rrset
 import pytest
 
-from photo_hub.authentication import AuthenticationUnavailable, lookup_dkim_key
+from photo_hub.authentication import AuthenticationError, AuthenticationUnavailable, lookup_dkim_key
 from photo_hub.intake import IntakeError, parse_submission
 
 
@@ -99,22 +101,32 @@ def test_signature_attempt_limit(sign_email):
         accept(b"DKIM-Signature: invalid\r\n" * 5 + sign_email(email()))
 
 
-def test_https_dns_uses_verified_tls_and_bounded_response(monkeypatch):
+@pytest.mark.parametrize("include_requested_record", [True, False])
+def test_https_dns_uses_verified_tls_and_preserves_txt_chunks(monkeypatch, include_requested_record):
     observed = {}
-    payload = json.dumps({"Status": 0, "Answer": [{"type": 16,
-                         "data": '"v=DKIM1; " "p=test"'}]}).encode()
+    key_prefix = "v=DKIM1; k=rsa; p=" + "A" * 237
+    key_suffix = "B" * 155
 
     class Response:
+        def __init__(self, payload): self.payload = payload
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def read(self, limit):
             observed["limit"] = limit
-            return payload
+            return self.payload
 
     class Opener:
-        def open(self, url, timeout):
-            observed.update(url=url, timeout=timeout)
-            return Response()
+        def open(self, request, timeout):
+            observed.update(request=request, timeout=timeout)
+            query = dns.message.from_wire(request.data)
+            assert query.options == (dns.edns.ECSOption("0.0.0.0", 0),)
+            assert query.question[0].name.to_text() == "test._domainkey.example.com."
+            reply = dns.message.make_response(query)
+            record_name = query.question[0].name if include_requested_record else "unrelated.example.com."
+            reply.answer.append(dns.rrset.from_text(
+                record_name, 60, "IN", "TXT", f'"{key_prefix}" "{key_suffix}"',
+            ))
+            return Response(reply.to_wire())
 
     def build(*handlers):
         context = handlers[1]._context
@@ -123,9 +135,15 @@ def test_https_dns_uses_verified_tls_and_bounded_response(monkeypatch):
         return Opener()
 
     monkeypatch.setattr("photo_hub.authentication.build_opener", build)
-    assert lookup_dkim_key(b"test._domainkey.example.com.") == b"v=DKIM1; p=test"
-    assert observed["url"].startswith("https://dns.google/resolve?")
-    assert observed["timeout"] == 5 and observed["limit"] == 65_537
+    if include_requested_record:
+        assert lookup_dkim_key(b"test._domainkey.example.com.") == (key_prefix + key_suffix).encode()
+    else:
+        with pytest.raises(AuthenticationError, match="missing"):
+            lookup_dkim_key(b"test._domainkey.example.com.")
+    request = observed["request"]
+    assert request.full_url == "https://dns.google/dns-query"
+    assert request.get_header("Content-type") == "application/dns-message"
+    assert observed["timeout"] == 5 and observed["limit"] == 65_536
 
 
 def test_https_dns_transport_failure_is_retryable(monkeypatch):

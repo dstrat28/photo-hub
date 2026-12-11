@@ -98,6 +98,21 @@ def test_authenticated_photo_keeps_delivery_routes(tmp_path, sign_email, destina
     assert service.mail.done == ["1"]
 
 
+def test_mailbox_timeout_after_queueing_keeps_accepted_status(tmp_path, sign_email, monkeypatch):
+    service = delivery_service(tmp_path)
+    raw = sign_email(photo_message("tv"))
+    item = MailItem("1", BytesParser(policy=default).parsebytes(raw), raw)
+
+    def timeout(uid):
+        raise TimeoutError("Gmail timed out while archiving")
+
+    monkeypatch.setattr(service.mail, "mark_done", timeout)
+    with pytest.raises(TimeoutError, match="archiving"):
+        service.process_mail(item)
+    assert service.store.recent_processed()[0]["status"] == "accepted"
+    assert service.store.get_pending_tv().message_uid == "1"
+
+
 def test_wire_size_rejection_is_checkpointed_and_archived(tmp_path):
     service = delivery_service(tmp_path)
     service.process_mail(MailItem("1", EmailMessage(), rejection="Email message is too large."))

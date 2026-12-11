@@ -143,7 +143,9 @@ def test_fetch_failure_does_not_skip_lower_uid(monkeypatch):
 def transport_context(request, monkeypatch):
     contexts = []
     class Client:
-        def __init__(self, host, port, **kwargs): contexts.append(next(iter(kwargs.values())))
+        def __init__(self, host, port, timeout, **kwargs):
+            assert timeout == 30
+            contexts.append(next(iter(kwargs.values())))
         def login(self, *args): pass
         def send_message(self, *args): pass
         def __enter__(self): return self

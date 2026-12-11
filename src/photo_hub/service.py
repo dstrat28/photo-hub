@@ -60,39 +60,38 @@ class PhotoHubService:
             ignore_status = self.ignore_status(item)
             if ignore_status:
                 self.store.mark_processed(item.uid, ignore_status)
-                self.mail.mark_done(item.uid)
-                return
-            submission = parse_submission(
-                item.raw_message,
-                self.config.allowed_senders,
-                self.config.max_attachment_bytes,
-            )
-            if submission.destination in {"frame", "both"}:
-                normalized = normalize_jpeg(submission.attachment.data)
-                self.mail.send_photo(
-                    self.config.aura.frame_email,
-                    "Photo Hub Aura submission",
-                    "photo-hub.jpg",
-                    normalized,
+            else:
+                submission = parse_submission(
+                    item.raw_message,
+                    self.config.allowed_senders,
+                    self.config.max_attachment_bytes,
                 )
-            if submission.destination in {"tv", "both"}:
-                tv_path = self.image_dir / "{}-tv.jpg".format(item.uid)
-                tv_path.write_bytes(tv_canvas_jpeg(submission.attachment.data))
-                old_path = self.store.replace_pending_tv(
-                    PendingTVJob(item.uid, submission.sender, tv_path)
-                )
-                if old_path and old_path.exists():
-                    old_path.unlink()
-            self.store.mark_processed(item.uid, "accepted")
-            self.mail.mark_done(item.uid)
+                if submission.destination in {"frame", "both"}:
+                    normalized = normalize_jpeg(submission.attachment.data)
+                    self.mail.send_photo(
+                        self.config.aura.frame_email,
+                        "Photo Hub Aura submission",
+                        "photo-hub.jpg",
+                        normalized,
+                    )
+                if submission.destination in {"tv", "both"}:
+                    tv_path = self.image_dir / "{}-tv.jpg".format(item.uid)
+                    tv_path.write_bytes(tv_canvas_jpeg(submission.attachment.data))
+                    old_path = self.store.replace_pending_tv(
+                        PendingTVJob(item.uid, submission.sender, tv_path)
+                    )
+                    if old_path and old_path.exists():
+                        old_path.unlink()
+                self.store.mark_processed(item.uid, "accepted")
         except AuthenticationUnavailable:
             raise
         except IntakeError as exc:
             self.store.mark_processed(item.uid, "rejected", str(exc))
-            self.mail.mark_done(item.uid)
         except Exception as exc:
             self.store.mark_processed(item.uid, "failed", str(exc))
             self.mail.mark_failed(item.uid)
+            return
+        self.mail.mark_done(item.uid)
 
     def ignore_status(self, item: MailItem) -> Optional[str]:
         sender = normalize_sender(item.message.get("From", ""))

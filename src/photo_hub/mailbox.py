@@ -14,6 +14,9 @@ from .config import GmailConfig
 from .authentication import AuthenticationError, message_headers
 
 
+GMAIL_SOCKET_TIMEOUT_SECONDS = 30
+
+
 @dataclass(frozen=True)
 class MailItem:
     uid: str
@@ -34,7 +37,8 @@ class GmailMailbox:
 
     def _imap(self) -> imaplib.IMAP4_SSL:
         client = imaplib.IMAP4_SSL(self.config.imap_host, self.config.imap_port,
-                                  ssl_context=ssl.create_default_context())
+                                  ssl_context=ssl.create_default_context(),
+                                  timeout=GMAIL_SOCKET_TIMEOUT_SECONDS)
         client.login(self.config.email, self.config.app_password)
         return client
 
@@ -141,7 +145,8 @@ class GmailMailbox:
 
     def _send(self, message: EmailMessage) -> None:
         with smtplib.SMTP_SSL(self.config.smtp_host, self.config.smtp_port,
-                              context=ssl.create_default_context()) as smtp:
+                              context=ssl.create_default_context(),
+                              timeout=GMAIL_SOCKET_TIMEOUT_SECONDS) as smtp:
             smtp.login(self.config.email, self.config.app_password)
             smtp.send_message(message)
 

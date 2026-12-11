@@ -106,7 +106,7 @@ partially signed, tampered, or modified forwarded mail is rejected. Send directl
 from an allowlisted account with DKIM enabled; no subject token is needed.
 
 DKIM public keys are fetched through verified HTTPS from
-[Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh/json),
+[Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh),
 with a five-second lookup timeout and no client-subnet disclosure. The host needs
 outbound HTTPS access to `dns.google` and current trusted CA certificates.
 Temporary lookup failures leave the message pending for a later pass.
@@ -116,7 +116,7 @@ one message at a time. Complete messages are limited to 35 MB on the wire
 (including base64 and MIME overhead), independently of `max_attachment_bytes`.
 Oversized messages are recorded as rejected and archived without downloading
 their bodies. The Gmail IMAP and SMTP connections require valid certificates
-for their configured hostnames.
+for their configured hostnames and time out after 30 seconds of socket inactivity.
 
 Validate the configuration before starting the service:
 

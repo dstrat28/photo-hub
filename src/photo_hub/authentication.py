@@ -4,15 +4,16 @@ from email.message import Message
 from email.errors import MultipartInvariantViolationDefect
 from email.parser import BytesHeaderParser, BytesParser
 from email.policy import default
-import json
 import ssl
 from typing import Iterable
-from urllib.parse import urlencode
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 
 import dkim
-import dns.rdata
-import dns.rdataclass
+import dns.edns
+import dns.exception
+import dns.flags
+import dns.message
+import dns.rcode
 import dns.rdatatype
 
 
@@ -31,25 +32,39 @@ class _NoRedirect(HTTPRedirectHandler):
 
 def lookup_dkim_key(name: bytes, timeout: int = 5) -> bytes:
     """Use authenticated HTTPS DNS so a local DNS interceptor cannot replace keys."""
-    query = urlencode({"name": name.decode("ascii"), "type": "TXT",
-                       "edns_client_subnet": "0.0.0.0/0"})
+    query = dns.message.make_query(
+        name.decode("ascii"),
+        dns.rdatatype.TXT,
+        id=0,
+        options=[dns.edns.ECSOption("0.0.0.0", 0)],
+    )
+    request = Request(
+        "https://dns.google/dns-query",
+        data=query.to_wire(),
+        headers={"Content-Type": "application/dns-message", "Accept": "application/dns-message"},
+    )
     opener = build_opener(_NoRedirect(), HTTPSHandler(context=ssl.create_default_context()))
     try:
-        with opener.open("https://dns.google/resolve?" + query, timeout=timeout) as response:
-            raw = response.read(65_537)
-        result = json.loads(raw)
-    except (OSError, ValueError) as exc:
+        with opener.open(request, timeout=timeout) as response:
+            raw = response.read(65_536)
+    except OSError as exc:
         raise AuthenticationUnavailable("DKIM key lookup is unavailable.") from exc
-    if len(raw) > 65_536:
+    if len(raw) > 65_535:
         raise AuthenticationError("DKIM DNS response is too large.")
-    if result.get("Status") not in {0, 3} or result.get("TC"):
-        raise AuthenticationUnavailable("DKIM key lookup is unavailable.")
-    if result.get("Status") != 0:
+    try:
+        reply = dns.message.from_wire(raw)
+        if not query.is_response(reply) or reply.flags & dns.flags.TC:
+            raise AuthenticationUnavailable("DKIM key lookup is unavailable.")
+        if reply.rcode() not in {dns.rcode.NOERROR, dns.rcode.NXDOMAIN}:
+            raise AuthenticationUnavailable("DKIM key lookup is unavailable.")
+        answer = reply.resolve_chaining().answer
+    except dns.exception.DNSException as exc:
+        raise AuthenticationUnavailable("DKIM key lookup is unavailable.") from exc
+    if reply.rcode() == dns.rcode.NXDOMAIN:
         raise AuthenticationError("DKIM DNS lookup failed.")
-    records = [answer for answer in result.get("Answer", []) if answer.get("type") == 16]
-    if len(records) != 1:
+    if answer is None or len(answer) != 1:
         raise AuthenticationError("DKIM key is missing or ambiguous.")
-    record = dns.rdata.from_text(dns.rdataclass.IN, dns.rdatatype.TXT, records[0]["data"])
+    record, = answer
     return b"".join(record.strings)
 
 
